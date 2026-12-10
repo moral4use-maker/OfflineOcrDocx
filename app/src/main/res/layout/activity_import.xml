@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent">
+
+    <LinearLayout
+        android:orientation="vertical"
+        android:padding="16dp"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content">
+
+        <Button
+            android:id="@+id/btnImportModels"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="استيراد نموذج ONNX" />
+
+        <Button
+            android:id="@+id/btnImportDicts"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:text="استيراد ملف Dictionary" />
+
+        <Button
+            android:id="@+id/btnImportAll"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:text="استيراد ملفات متعددة (ONNX/TXT)" />
+
+        <TextView
+            android:id="@+id/tvImportStatus"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="16dp"
+            android:textSize="14sp"
+            android:textDirection="rtl"
+            android:text="الحالة" />
+
+    </LinearLayout>
+</ScrollView>

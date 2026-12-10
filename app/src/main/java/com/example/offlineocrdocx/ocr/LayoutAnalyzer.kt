@@ -1,0 +1,90 @@
+package com.example.offlineocrdocx.ocr
+
+import ai.onnxruntime.OnnxTensor
+import ai.onnxruntime.OrtSession
+import android.graphics.Bitmap
+import com.example.offlineocrdocx.model.Block
+import java.nio.FloatBuffer
+import kotlin.math.max
+import kotlin.math.min
+
+class LayoutAnalyzer(private val session: OrtSession?) {
+    private val labels = arrayOf("text", "title", "list", "table", "figure", "formula")
+
+    fun analyze(bitmap: Bitmap): List<Block> {
+        if (session == null) {
+            val w = bitmap.width.toFloat(); val h = bitmap.height.toFloat()
+            return listOf(Block.TextBlock(lines = emptyList(), isRtl = true, bbox = floatArrayOf(0f,0f,w,h)))
+        }
+        val input = session.inputInfo.entries.first()
+        val inputName = input.key
+        val shape = (input.value.info as ai.onnxruntime.TensorInfo).shape
+        val hIn = if (shape[2] > 0) shape[2].toInt() else 640
+        val wIn = if (shape[3] > 0) shape[3].toInt() else 640
+
+        val resized = Bitmap.createScaledBitmap(bitmap, wIn, hIn, true)
+        val fb = FloatArray(3 * hIn * wIn)
+        var idx = 0
+        val mean = floatArrayOf(0.5f, 0.5f, 0.5f)
+        val std = floatArrayOf(0.5f, 0.5f, 0.5f)
+        val pixels = IntArray(wIn * hIn)
+        resized.getPixels(pixels, 0, wIn, 0, 0, wIn, hIn)
+        for (ch in 0 until 3) {
+            for (yy in 0 until hIn) {
+                for (xx in 0 until wIn) {
+                    val p = pixels[yy * wIn + xx]
+                    val v = when (ch) { 0 -> ((p shr 16) and 0xFF) / 255f; 1 -> ((p shr 8) and 0xFF) / 255f; else -> (p and 0xFF) / 255f }
+                    fb[idx++] = (v - mean[ch]) / std[ch]
+                }
+            }
+        }
+        val tensor = OnnxTensor.createTensor(session.environment, FloatBuffer.wrap(fb), longArrayOf(1,3,hIn.toLong(),wIn.toLong()))
+        val out = session.run(mapOf(inputName to tensor))
+        tensor.close()
+
+        // Try to find a tensor like [N,6] -> x1,y1,x2,y2,score,label
+        var boxes = mutableListOf<Block>()
+        for (o in out) {
+            if (o is OnnxTensor) {
+                val sh = o.info.shape
+                if (sh.size == 3 && sh[0] == 1L && sh[2] == 6L) {
+                    // [1, num, 6]
+                    val num = sh[1].toInt()
+                    val arr = (o.value as Array<FloatArray>)
+                    for (i in 0 until num) {
+                        val row = arr[i]
+                        val x1 = row[0] * bitmap.width / wIn
+                        val y1 = row[1] * bitmap.height / hIn
+                        val x2 = row[2] * bitmap.width / wIn
+                        val y2 = row[3] * bitmap.height / hIn
+                        val score = row[4]
+                        val lab = row[5].toInt().coerceIn(0, labels.size - 1)
+                        if (score < AppConfig.LAYOUT_SCORE_THRESH) continue
+                        val bbox = floatArrayOf(
+                            max(0f, min(x1, x2)), max(0f, min(y1, y2)),
+                            min(bitmap.width - 1f, max(x1, x2)), min(bitmap.height - 1f, max(y1, y2))
+                        )
+                        when (labels[lab]) {
+                            "text", "title", "list" -> boxes.add(Block.TextBlock(lines = emptyList(), isRtl = true, bbox = bbox))
+                            "table" -> boxes.add(Block.TableBlock(rows = 0, cols = 0, cells = emptyList(), bbox = bbox))
+                            "figure" -> {
+                                val crop = Bitmap.createBitmap(bitmap, bbox[0].toInt(), bbox[1].toInt(), (bbox[2]-bbox[0]).toInt().coerceAtLeast(1), (bbox[3]-bbox[1]).toInt().coerceAtLeast(1))
+                                boxes.add(Block.ImageBlock(image = crop, bbox = bbox))
+                            }
+                            "formula" -> {
+                                val crop = Bitmap.createBitmap(bitmap, bbox[0].toInt(), bbox[1].toInt(), (bbox[2]-bbox[0]).toInt().coerceAtLeast(1), (bbox[3]-bbox[1]).toInt().coerceAtLeast(1))
+                                boxes.add(Block.EquationBlock(image = crop, bbox = bbox))
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        out.close()
+        if (boxes.isEmpty()) {
+            val w = bitmap.width.toFloat(); val h = bitmap.height.toFloat()
+            boxes.add(Block.TextBlock(lines = emptyList(), isRtl = true, bbox = floatArrayOf(0f,0f,w,h)))
+        }
+        return boxes
+    }
+}
