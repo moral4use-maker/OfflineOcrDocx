@@ -1,8 +1,10 @@
 package com.example.offlineocrdocx.ocr
 
 import ai.onnxruntime.OnnxTensor
+import ai.onnxruntime.OrtEnvironment
 import ai.onnxruntime.OrtSession
 import android.graphics.Bitmap
+import com.example.offlineocrdocx.AppConfig
 import java.nio.FloatBuffer
 
 class TextDetector(private val session: OrtSession?) {
@@ -38,7 +40,7 @@ class TextDetector(private val session: OrtSession?) {
                 }
             }
         }
-        val tensor = OnnxTensor.createTensor(session.environment, FloatBuffer.wrap(fb), longArrayOf(n.toLong(), c.toLong(), h.toLong(), w.toLong()))
+        val tensor = OnnxTensor.createTensor(OrtEnvironment.getEnvironment(), FloatBuffer.wrap(fb), longArrayOf(n.toLong(), c.toLong(), h.toLong(), w.toLong()))
         val results = session.run(mapOf(inputName to tensor))
         tensor.close()
 

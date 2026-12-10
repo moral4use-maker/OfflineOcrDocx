@@ -1,8 +1,10 @@
 package com.example.offlineocrdocx.ocr
 
 import ai.onnxruntime.OnnxTensor
+import ai.onnxruntime.OrtEnvironment
 import ai.onnxruntime.OrtSession
 import android.graphics.Bitmap
+import com.example.offlineocrdocx.AppConfig
 import com.example.offlineocrdocx.model.Block
 import java.nio.FloatBuffer
 import kotlin.math.max
@@ -38,7 +40,7 @@ class LayoutAnalyzer(private val session: OrtSession?) {
                 }
             }
         }
-        val tensor = OnnxTensor.createTensor(session.environment, FloatBuffer.wrap(fb), longArrayOf(1,3,hIn.toLong(),wIn.toLong()))
+        val tensor = OnnxTensor.createTensor(OrtEnvironment.getEnvironment(), FloatBuffer.wrap(fb), longArrayOf(1,3,hIn.toLong(),wIn.toLong()))
         val out = session.run(mapOf(inputName to tensor))
         tensor.close()
 

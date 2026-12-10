@@ -51,9 +51,7 @@ object DocxExporter {
                             val p = doc.createParagraph()
                             if (block.isRtl) {
                                 p.alignment = ParagraphAlignment.RIGHT
-                                val ppr = p.ctP.apply { if (!isSetPPr) addNewPPr() }
-                                val bidi = CTOnOff.Factory.newInstance(); bidi.`val` = STOnOff.ON
-                                ppr.pPr.bidi = bidi
+                                p.getCTP().addNewPPr().addNewBidi()
                             } else {
                                 p.alignment = ParagraphAlignment.LEFT
                             }

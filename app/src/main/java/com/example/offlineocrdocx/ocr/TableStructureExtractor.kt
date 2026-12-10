@@ -1,6 +1,7 @@
 package com.example.offlineocrdocx.ocr
 
 import ai.onnxruntime.OnnxTensor
+import ai.onnxruntime.OrtEnvironment
 import ai.onnxruntime.OrtSession
 import android.graphics.Bitmap
 import com.example.offlineocrdocx.model.Block
@@ -32,7 +33,7 @@ class TableStructureExtractor(private val session: OrtSession?, private val dict
                 }
             }
         }
-        val tensor = OnnxTensor.createTensor(s.environment, FloatBuffer.wrap(fb), longArrayOf(1,3,h.toLong(),w.toLong()))
+        val tensor = OnnxTensor.createTensor(OrtEnvironment.getEnvironment(), FloatBuffer.wrap(fb), longArrayOf(1,3,h.toLong(),w.toLong()))
         val out = s.run(mapOf(s.inputInfo.keys.first() to tensor))
         tensor.close()
         val o0 = out[0] as OnnxTensor

@@ -3,6 +3,7 @@ package com.example.offlineocrdocx.ocr
 import android.content.Context
 import android.os.Build
 import ai.onnxruntime.*
+import com.example.offlineocrdocx.AppConfig
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
 
@@ -33,8 +34,8 @@ class OrtSessionManager(private val context: Context) {
                 val modelFile = ensureModel(assetModelName)
                 val so = OrtSession.SessionOptions().apply {
                     setOptimizationLevel(OrtSession.SessionOptions.OptLevel.ALL_OPT)
-                    intraOpNumThreads = threads
-                    interOpNumThreads = threads
+                    setIntraOpNumThreads(threads)
+                    setInterOpNumThreads(threads)
                     setCPUArenaAllocator(true)
                     setMemoryPatternOptimization(true)
                     if (useNnapiIfAvailable && Build.VERSION.SDK_INT >= 27) {

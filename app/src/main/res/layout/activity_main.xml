@@ -22,6 +22,13 @@
             android:text="اختر ملف PDF" />
 
         <Button
+            android:id="@+id/btnOpenImport"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:text="إدارة النماذج والقواميس" />
+
+        <Button
             android:id="@+id/btnProcess"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"

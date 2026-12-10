@@ -1,6 +1,7 @@
 package com.example.offlineocrdocx.ocr
 
 import ai.onnxruntime.OnnxTensor
+import ai.onnxruntime.OrtEnvironment
 import ai.onnxruntime.OrtSession
 import android.graphics.Bitmap
 import java.nio.FloatBuffer
@@ -33,7 +34,7 @@ class OrientationClassifier(private val docSession: OrtSession?, private val lin
         val h = if (shape[2] > 0) shape[2].toInt() else 48
         val w = if (shape[3] > 0) shape[3].toInt() else 48
         val fb = preprocess(bitmap, h, w)
-        val tensor = OnnxTensor.createTensor(s.environment, FloatBuffer.wrap(fb), longArrayOf(1,3,h.toLong(),w.toLong()))
+        val tensor = OnnxTensor.createTensor(OrtEnvironment.getEnvironment(), FloatBuffer.wrap(fb), longArrayOf(1,3,h.toLong(),w.toLong()))
         val out = s.run(mapOf(s.inputInfo.keys.first() to tensor))
         tensor.close()
         val o0 = out[0] as OnnxTensor
@@ -53,7 +54,7 @@ class OrientationClassifier(private val docSession: OrtSession?, private val lin
         val h = if (shape[2] > 0) shape[2].toInt() else 32
         val w = if (shape[3] > 0) shape[3].toInt() else 100
         val fb = preprocess(bitmap, h, w)
-        val tensor = OnnxTensor.createTensor(s.environment, FloatBuffer.wrap(fb), longArrayOf(1,3,h.toLong(),w.toLong()))
+        val tensor = OnnxTensor.createTensor(OrtEnvironment.getEnvironment(), FloatBuffer.wrap(fb), longArrayOf(1,3,h.toLong(),w.toLong()))
         val out = s.run(mapOf(s.inputInfo.keys.first() to tensor))
         tensor.close()
         val o0 = out[0] as OnnxTensor
