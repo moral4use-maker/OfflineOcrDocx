@@ -1,141 +1,209 @@
 package com.example.offlineocrdocx.ui
 
-import android.content.ClipData
-import android.content.Intent
+import android.content.Context
+import android.graphics.Color
 import android.net.Uri
 import android.os.Bundle
+import android.provider.OpenableColumns
+import android.view.Gravity
+import android.view.View
 import android.widget.Button
+import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.TextView
+import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
-import com.example.offlineocrdocx.R
+import androidx.lifecycle.lifecycleScope
+import com.example.offlineocrdocx.model.DictRegistry
 import com.example.offlineocrdocx.model.ModelRegistry
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
+import java.util.Locale
 
 class ImportActivity : AppCompatActivity() {
+    private data class ImportSlot(
+        val title: String,
+        val fileName: String,
+        val directory: String,
+        val optional: Boolean = false
+    )
 
-    private lateinit var tvStatus: TextView
-    private lateinit var btnImportModels: Button
-    private lateinit var btnImportDicts: Button
-    private lateinit var btnImportAll: Button
+    private val slots = listOf(
+        ImportSlot("Document layout detector", ModelRegistry.DOCLAYOUT, "models"),
+        ImportSlot("Text detection (DBNet)", ModelRegistry.DET, "models"),
+        ImportSlot("Document orientation", ModelRegistry.DOC_ORI, "models", optional = true),
+        ImportSlot("Text-line orientation", ModelRegistry.TEXTLINE_ORI, "models", optional = true),
+        ImportSlot("Text recognizer (multilingual)", ModelRegistry.REC_MULTILINGUAL, "models"),
+        ImportSlot("Table structure (SLANet)", ModelRegistry.TABLE_STRUCT, "models", optional = true),
+        ImportSlot("OCR character dictionary", DictRegistry.PPOCRV6, "dicts"),
+        ImportSlot("SLANet table dictionary", DictRegistry.SLANET_PLUS, "dicts", optional = true)
+    )
 
-    private val pickModels = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
-        uri?.let { importSingle(it, toModels = true) }
-        refreshStatus()
-    }
+    private lateinit var list: LinearLayout
+    private lateinit var feedback: TextView
+    private var selectedSlot: ImportSlot? = null
 
-    private val pickDicts = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
-        uri?.let { importSingle(it, toModels = false) }
-        refreshStatus()
-    }
-
-    private val pickMultiple = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
-        if (result.resultCode == RESULT_OK) {
-            val data = result.data
-            if (data != null) {
-                val clip: ClipData? = data.clipData
-                if (clip != null) {
-                    for (i in 0 until clip.itemCount) {
-                        importSingle(clip.getItemAt(i).uri, auto = true)
-                    }
-                } else {
-                    data.data?.let { importSingle(it, auto = true) }
-                }
-            }
-        }
-        refreshStatus()
+    private val picker = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        val slot = selectedSlot
+        if (uri != null && slot != null) importFile(uri, slot)
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        setContentView(R.layout.activity_import)
-        tvStatus = findViewById(R.id.tvImportStatus)
-        btnImportModels = findViewById(R.id.btnImportModels)
-        btnImportDicts = findViewById(R.id.btnImportDicts)
-        btnImportAll = findViewById(R.id.btnImportAll)
+        val background = Color.rgb(16, 25, 22)
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(18), dp(18), dp(18), dp(24))
+            setBackgroundColor(background)
+        }
+        val scroll = ScrollView(this).apply { setBackgroundColor(background) }
+        scroll.addView(root)
+        setContentView(scroll)
 
-        btnImportModels.setOnClickListener {
-            pickModels.launch(arrayOf("application/octet-stream", "application/zip", "*/*"))
+        root.addView(text("Model Generation", 24f, Color.WHITE, bold = true))
+        root.addView(text("Active pipeline: PP-OCRv6", 16f, Color.rgb(101, 218, 198), bold = true).apply {
+            setPadding(0, dp(6), 0, 0)
+        })
+        root.addView(text("Import each file into its matching slot. Required files are marked; optional models can be skipped.", 14f, Color.LTGRAY).apply {
+            setPadding(0, dp(8), 0, dp(12))
+        })
+        feedback = text("", 14f, Color.rgb(101, 218, 198)).apply {
+            visibility = View.GONE
+            setPadding(0, dp(4), 0, dp(10))
         }
-        btnImportDicts.setOnClickListener {
-            pickDicts.launch(arrayOf("text/plain", "*/*"))
-        }
-        btnImportAll.setOnClickListener {
-            val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
-                addCategory(Intent.CATEGORY_OPENABLE)
-                type = "*/*"
-                putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
-            }
-            pickMultiple.launch(intent)
-        }
-        refreshStatus()
+        root.addView(feedback)
+        list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        root.addView(list)
+        renderSlots()
     }
 
-    private fun importSingle(uri: Uri, toModels: Boolean? = null, auto: Boolean = false) {
-        val name = guessFileName(uri) ?: return
-        val isModel = toModels ?: name.lowercase().endsWith(".onnx")
-        val destDir = File(filesDir, if (isModel) "models" else "dicts").apply { mkdirs() }
-        // If auto, keep original name; else try mapping to known registry names if similar
-        val mapped = if (!isModel) name else mapToRegistry(name)
-        val dest = File(destDir, mapped)
-        try {
-            contentResolver.openInputStream(uri)?.use { ins ->
-                dest.outputStream().use { outs ->
-                    ins.copyTo(outs)
+    private fun renderSlots() {
+        list.removeAllViews()
+        slots.forEach { slot ->
+            val card = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(dp(14), dp(12), dp(14), dp(12))
+                setBackgroundColor(Color.rgb(25, 38, 33))
+            }
+            val title = text(slot.title, 17f, Color.WHITE, bold = true)
+            card.addView(title)
+            val status = TextView(this).apply {
+                textSize = 13f
+                setTextColor(Color.LTGRAY)
+                setPadding(0, dp(5), 0, dp(8))
+                tag = "status"
+            }
+            card.addView(status)
+            val actions = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.END
+            }
+            val importButton = Button(this).apply {
+                text = "Import"
+                setOnClickListener {
+                    selectedSlot = slot
+                    picker.launch(arrayOf(if (slot.directory == "models") "application/octet-stream" else "text/plain", "*/*"))
                 }
             }
-        } catch (_: Exception) { }
-    }
-
-    private fun mapToRegistry(name: String): String {
-        val candidates = listOf(
-            ModelRegistry.DOCLAYOUT,
-            ModelRegistry.DET,
-            ModelRegistry.DOC_ORI,
-            ModelRegistry.TEXTLINE_ORI,
-            ModelRegistry.REC_MULTILINGUAL,
-            ModelRegistry.REC_ARABIC,
-            ModelRegistry.REC_ENGLISH,
-            ModelRegistry.TABLE_STRUCT
-        )
-        val lower = name.lowercase()
-        val hit = candidates.firstOrNull { lower.contains(it.lowercase().substringBefore('.').replace('_','-').replace("onnx","")) }
-        return hit ?: name
-    }
-
-    private fun guessFileName(uri: Uri): String? {
-        return try {
-            var result: String? = null
-            contentResolver.query(uri, null, null, null, null)?.use { cursor ->
-                val nameIndex = cursor.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME)
-                if (cursor.moveToFirst() && nameIndex >= 0) {
-                    result = cursor.getString(nameIndex)
+            actions.addView(importButton)
+            val removeButton = Button(this).apply {
+                text = "Remove"
+                setOnClickListener {
+                    File(File(filesDir, slot.directory), slot.fileName).delete()
+                    getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().remove(slot.fileName).apply()
+                    feedback.text = "${slot.title} removed."
+                    feedback.visibility = View.VISIBLE
+                    renderSlots()
                 }
             }
-            if (result == null) {
-                result = uri.lastPathSegment?.substringAfterLast('/')
-            }
-            result
-        } catch (e: Exception) { null }
+            actions.addView(removeButton)
+            card.addView(actions)
+            val margin = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = dp(10) }
+            list.addView(card, margin)
+            updateSlotStatus(slot, status, importButton, removeButton)
+        }
     }
 
-    private fun refreshStatus() {
-        val modelsDir = File(filesDir, "models")
-        val dictsDir = File(filesDir, "dicts")
-        val models = if (modelsDir.exists()) modelsDir.list()?.toList() ?: emptyList() else emptyList()
-        val dicts = if (dictsDir.exists()) dictsDir.list()?.toList() ?: emptyList() else emptyList()
-        val req = listOf(
-            "Required/Recommended models:",
-            "- ${ModelRegistry.DOCLAYOUT}",
-            "- ${ModelRegistry.DET}",
-            "- ${ModelRegistry.REC_MULTILINGUAL} (or ${ModelRegistry.REC_ARABIC}+${ModelRegistry.REC_ENGLISH})",
-            "- ${ModelRegistry.DOC_ORI} (optional)",
-            "- ${ModelRegistry.TEXTLINE_ORI} (optional)",
-            "- ${ModelRegistry.TABLE_STRUCT} (optional for tables)",
-            "",
-            "Present models: ${models.joinToString()}",
-            "Present dicts: ${dicts.joinToString()}"
-        )
-        tvStatus.text = req.joinToString("\n")
+    private fun updateSlotStatus(slot: ImportSlot, status: TextView, importButton: Button, removeButton: Button) {
+        val file = File(File(filesDir, slot.directory), slot.fileName)
+        val importedName = getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(slot.fileName, null)
+        if (file.isFile && file.length() > 0) {
+            status.text = "✓ Imported · ${importedName ?: slot.fileName} · ${formatSize(file.length())}"
+            status.setTextColor(Color.rgb(91, 220, 167))
+            importButton.text = "Replace"
+            removeButton.visibility = View.VISIBLE
+        } else {
+            status.text = if (slot.optional) "Optional · Not imported" else "Required · Not imported"
+            status.setTextColor(if (slot.optional) Color.LTGRAY else Color.rgb(255, 190, 100))
+            importButton.text = "Import"
+            removeButton.visibility = View.GONE
+        }
+    }
+
+    private fun importFile(uri: Uri, slot: ImportSlot) {
+        lifecycleScope.launch {
+            feedback.visibility = View.VISIBLE
+            feedback.text = "Importing ${slot.title}…"
+            try {
+                val originalName = queryDisplayName(uri) ?: slot.fileName
+                require(originalName.endsWith(if (slot.directory == "models") ".onnx" else ".txt", ignoreCase = true)) {
+                    "Choose an ${if (slot.directory == "models") "ONNX (.onnx)" else "TXT (.txt)"} file."
+                }
+                withContext(Dispatchers.IO) {
+                    val directory = File(filesDir, slot.directory)
+                    check(directory.exists() || directory.mkdirs()) { "Could not create the ${slot.directory} folder." }
+                    val destination = File(directory, slot.fileName)
+                    val temporary = File(directory, "${slot.fileName}.tmp")
+                    try {
+                        val input = contentResolver.openInputStream(uri)
+                            ?: error("Could not open the selected file.")
+                        input.use { source -> temporary.outputStream().use(source::copyTo) }
+                        check(temporary.length() > 0) { "The selected file is empty." }
+                        check(temporary.renameTo(destination)) { "Could not save the selected file." }
+                    } finally {
+                        temporary.delete()
+                    }
+                }
+                getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+                    .putString(slot.fileName, originalName)
+                    .apply()
+                feedback.text = "${slot.title} imported successfully."
+                renderSlots()
+            } catch (e: Exception) {
+                feedback.text = "Import failed: ${e.message ?: e.javaClass.simpleName}"
+                Toast.makeText(this@ImportActivity, feedback.text, Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    private fun queryDisplayName(uri: Uri): String? =
+        contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+            if (cursor.moveToFirst()) cursor.getString(0) else null
+        }
+
+    private fun text(value: String, size: Float, color: Int, bold: Boolean = false) =
+        TextView(this).apply {
+            text = value
+            textSize = size
+            setTextColor(color)
+            if (bold) setTypeface(typeface, android.graphics.Typeface.BOLD)
+        }
+
+    private fun formatSize(bytes: Long): String = when {
+        bytes >= 1024L * 1024L -> String.format(Locale.getDefault(), "%.1f MB", bytes / (1024f * 1024f))
+        bytes >= 1024L -> String.format(Locale.getDefault(), "%.1f KB", bytes / 1024f)
+        else -> "$bytes B"
+    }
+
+    private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
+
+    companion object {
+        private const val PREFS = "imported_files"
     }
 }

@@ -52,15 +52,16 @@ class LayoutAnalyzer(private val session: OrtSession?) {
                 if (sh.size == 3 && sh[0] == 1L && sh[2] == 6L) {
                     // [1, num, 6]
                     val num = sh[1].toInt()
-                    val arr = (o.value as Array<FloatArray>)
+                    val arr = TensorUtils.toFloatArray(o)
+                    require(arr.size >= num * 6) { "Layout model output is smaller than its declared shape." }
                     for (i in 0 until num) {
-                        val row = arr[i]
-                        val x1 = row[0] * bitmap.width / wIn
-                        val y1 = row[1] * bitmap.height / hIn
-                        val x2 = row[2] * bitmap.width / wIn
-                        val y2 = row[3] * bitmap.height / hIn
-                        val score = row[4]
-                        val lab = row[5].toInt().coerceIn(0, labels.size - 1)
+                        val offset = i * 6
+                        val x1 = arr[offset] * bitmap.width / wIn
+                        val y1 = arr[offset + 1] * bitmap.height / hIn
+                        val x2 = arr[offset + 2] * bitmap.width / wIn
+                        val y2 = arr[offset + 3] * bitmap.height / hIn
+                        val score = arr[offset + 4]
+                        val lab = arr[offset + 5].toInt().coerceIn(0, labels.size - 1)
                         if (score < AppConfig.LAYOUT_SCORE_THRESH) continue
                         val bbox = floatArrayOf(
                             max(0f, min(x1, x2)), max(0f, min(y1, y2)),

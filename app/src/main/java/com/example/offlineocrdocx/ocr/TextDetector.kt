@@ -45,11 +45,16 @@ class TextDetector(private val session: OrtSession?) {
         tensor.close()
 
         val o0 = results[0] as OnnxTensor
-        // Flatten assuming [1,1,H,W]
         val oShape = o0.info.shape
-        val outH = if (oShape[2] > 0) oShape[2].toInt() else h
-        val outW = if (oShape[3] > 0) oShape[3].toInt() else w
-        val arr = (o0.value as Array<FloatArray>)[0]
+        val (outH, outW) = when {
+            oShape.size == 4 && oShape[0] == 1L && oShape[1] == 1L -> oShape[2].toInt() to oShape[3].toInt()
+            oShape.size == 3 && oShape[0] == 1L -> oShape[1].toInt() to oShape[2].toInt()
+            else -> error("Unsupported text detector output shape: ${oShape.contentToString()}")
+        }
+        val arr = TensorUtils.toFloatArray(o0)
+        require(outH > 0 && outW > 0 && arr.size >= outH * outW) {
+            "Text detector output does not match its declared shape."
+        }
         val quads = DbPostprocessor.extractQuads(arr, outH, outW, AppConfig.DB_THRESH, AppConfig.DB_MIN_AREA, AppConfig.DB_UNCLIP)
         o0.close(); results.close()
 

@@ -94,7 +94,7 @@ class TextRecognizer(private val session: OrtSession?, private val dict: List<St
             tensor.close()
             val o0 = out[0] as OnnxTensor
             val oShape = o0.info.shape // expect [1, T, C] or [1, C, T]
-            val arr = o0.floatBuffer.array()
+            val arr = TensorUtils.toFloatArray(o0)
             val tDim: Int
             val cDim: Int
             val channelLast: Boolean

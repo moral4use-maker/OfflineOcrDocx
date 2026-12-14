@@ -3,6 +3,7 @@ package com.example.offlineocrdocx.pipeline
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Matrix
+import java.io.File
 import com.example.offlineocrdocx.model.Block
 import com.example.offlineocrdocx.model.Line
 import com.example.offlineocrdocx.model.ModelRegistry
@@ -12,12 +13,12 @@ import com.example.offlineocrdocx.ocr.*
 class PageProcessor(private val context: Context) {
     private val ort = OrtSessionManager(context)
 
-    private val layoutSession = try { ort.getSession(ModelRegistry.DOCLAYOUT, threads = 2) } catch (_: Exception) { null }
-    private val detSession = try { ort.getSession(ModelRegistry.DET, threads = 2) } catch (_: Exception) { null }
-    private val recSession = try { ort.getSession(ModelRegistry.REC_MULTILINGUAL, threads = 2) } catch (_: Exception) { null }
-    private val docOriSession = try { ort.getSession(ModelRegistry.DOC_ORI, threads = 1) } catch (_: Exception) { null }
-    private val lineOriSession = try { ort.getSession(ModelRegistry.TEXTLINE_ORI, threads = 1) } catch (_: Exception) { null }
-    private val tableSession = try { ort.getSession(ModelRegistry.TABLE_STRUCT, threads = 2) } catch (_: Exception) { null }
+    private val layoutSession = ort.getSession(ModelRegistry.DOCLAYOUT, threads = 2)
+    private val detSession = ort.getSession(ModelRegistry.DET, threads = 2)
+    private val recSession = ort.getSession(ModelRegistry.REC_MULTILINGUAL, threads = 2)
+    private val docOriSession = optionalSession(ModelRegistry.DOC_ORI, threads = 1)
+    private val lineOriSession = optionalSession(ModelRegistry.TEXTLINE_ORI, threads = 1)
+    private val tableSession = optionalSession(ModelRegistry.TABLE_STRUCT, threads = 1)
 
     private val analyzer = LayoutAnalyzer(layoutSession)
     private val detector = TextDetector(detSession)
@@ -32,6 +33,10 @@ class PageProcessor(private val context: Context) {
 
     private val slanetDict = DictLoader.load(context, DictRegistry.SLANET_PLUS).ifEmpty { DictLoader.load(context, DictRegistry.SLANET) }
     private val tableExtractor = TableStructureExtractor(tableSession, slanetDict)
+
+    private fun optionalSession(fileName: String, threads: Int) =
+        if (File(context.filesDir, "models/$fileName").isFile) ort.getSession(fileName, threads)
+        else null
 
     private fun containsArabic(text: String): Boolean {
         for (ch in text) {

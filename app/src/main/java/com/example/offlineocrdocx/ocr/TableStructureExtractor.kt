@@ -38,7 +38,7 @@ class TableStructureExtractor(private val session: OrtSession?, private val dict
         tensor.close()
         val o0 = out[0] as OnnxTensor
         val oShape = o0.info.shape // expect [1, T, V] or [1, V, T]
-        val buf = o0.floatBuffer.array()
+        val buf = TensorUtils.toFloatArray(o0)
         val tDim: Int
         val vDim: Int
         val channelLast: Boolean

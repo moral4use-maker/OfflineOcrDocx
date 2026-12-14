@@ -38,10 +38,10 @@ class OrientationClassifier(private val docSession: OrtSession?, private val lin
         val out = s.run(mapOf(s.inputInfo.keys.first() to tensor))
         tensor.close()
         val o0 = out[0] as OnnxTensor
-        val logits = o0.floatBuffer
+        val logits = TensorUtils.toFloatArray(o0)
         var maxI = 0; var maxV = Float.NEGATIVE_INFINITY
-        for (i in 0 until logits.capacity()) {
-            val v = logits.get(i)
+        for (i in logits.indices) {
+            val v = logits[i]
             if (v > maxV) { maxV = v; maxI = i }
         }
         o0.close(); out.close()
@@ -58,10 +58,10 @@ class OrientationClassifier(private val docSession: OrtSession?, private val lin
         val out = s.run(mapOf(s.inputInfo.keys.first() to tensor))
         tensor.close()
         val o0 = out[0] as OnnxTensor
-        val logits = o0.floatBuffer
+        val logits = TensorUtils.toFloatArray(o0)
         var maxI = 0; var maxV = Float.NEGATIVE_INFINITY
-        for (i in 0 until logits.capacity()) {
-            val v = logits.get(i)
+        for (i in logits.indices) {
+            val v = logits[i]
             if (v > maxV) { maxV = v; maxI = i }
         }
         o0.close(); out.close()

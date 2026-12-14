@@ -2,20 +2,27 @@ package com.example.offlineocrdocx
 
 import android.content.Intent
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.net.Uri
 import android.os.Bundle
+import android.util.Log
 import android.widget.Button
 import android.widget.TextView
+import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.FileProvider
 import androidx.lifecycle.lifecycleScope
 import com.example.offlineocrdocx.export.DocxExporter
+import com.example.offlineocrdocx.model.DictRegistry
+import com.example.offlineocrdocx.model.ModelRegistry
 import com.example.offlineocrdocx.pdf.PdfToBitmaps
 import com.example.offlineocrdocx.pipeline.PageProcessor
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.File
+import kotlin.math.max
 
 class MainActivity : AppCompatActivity() {
 
@@ -29,6 +36,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var btnProcess: Button
     private lateinit var tvStatus: TextView
     private lateinit var btnOpenImport: Button
+    private val maxImageSide = 2048
 
     private var inputImage: Bitmap? = null
     private var inputPdf: Uri? = null
@@ -36,13 +44,13 @@ class MainActivity : AppCompatActivity() {
     private val pickImage = registerForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
         if (uri != null) {
             lifecycleScope.launch {
-                inputImage = withContext(Dispatchers.IO) {
-                    contentResolver.openInputStream(uri)?.use { ins ->
-                        android.graphics.BitmapFactory.decodeStream(ins)
-                    }
+                val decoded = withContext(Dispatchers.IO) {
+                    decodeSampledImage(uri)
                 }
+                inputImage?.recycle()
+                inputImage = decoded
                 inputPdf = null
-                tvStatus.text = "تم تحديد صورة"
+                tvStatus.text = if (decoded != null) "تم تحديد صورة (${decoded.width}×${decoded.height})" else "تعذر فتح الصورة المحددة"
             }
         }
     }
@@ -51,6 +59,7 @@ class MainActivity : AppCompatActivity() {
         if (uri != null) {
             contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
             inputPdf = uri
+            inputImage?.recycle()
             inputImage = null
             tvStatus.text = "تم تحديد ملف PDF"
         }
@@ -74,42 +83,94 @@ class MainActivity : AppCompatActivity() {
 
     private fun startProcessing() {
         lifecycleScope.launch {
-            tvStatus.text = "جارٍ التحضير…"
-            val bitmaps: List<Bitmap> = withContext(Dispatchers.IO) {
-                when {
-                    inputImage != null -> listOfNotNull(inputImage)
-                    inputPdf != null -> PdfToBitmaps.renderAllPages(this@MainActivity, inputPdf!!, AppConfig.PDF_RENDER_DPI)
-                    else -> emptyList()
+            btnProcess.isEnabled = false
+            btnPickImage.isEnabled = false
+            btnPickPdf.isEnabled = false
+            try {
+                val missing = requiredFilesMissing()
+                if (missing.isNotEmpty()) {
+                    tvStatus.text = "النماذج أو القاموس التالي مطلوب قبل المعالجة:\n${missing.joinToString("\n")}\nافتح إدارة النماذج واستورد كل ملف في خانته."
+                    return@launch
                 }
-            }
-
-            if (bitmaps.isEmpty()) {
-                tvStatus.text = "لم يتم اختيار مصدر"
-                return@launch
-            }
-
-            tvStatus.text = "جارٍ المعالجة (قد يستغرق وقتًا حسب عدد الصفحات)…"
-
-            val processor = PageProcessor(this@MainActivity)
-            val allBlocks = mutableListOf<com.example.offlineocrdocx.model.PageBlocks>()
-
-            withContext(Dispatchers.Default) {
-                bitmaps.forEachIndexed { index, bmp ->
-                    val blocks = processor.processPage(bmp)
-                    allBlocks += com.example.offlineocrdocx.model.PageBlocks(index, blocks)
+                tvStatus.text = "جارٍ التحضير…"
+                val bitmaps: List<Bitmap> = withContext(Dispatchers.IO) {
+                    when {
+                        inputImage != null -> listOfNotNull(inputImage)
+                        inputPdf != null -> PdfToBitmaps.renderAllPages(this@MainActivity, inputPdf!!, AppConfig.PDF_RENDER_DPI)
+                        else -> emptyList()
+                    }
                 }
+
+                if (bitmaps.isEmpty()) {
+                    tvStatus.text = "لم يتم اختيار مصدر"
+                    return@launch
+                }
+
+                tvStatus.text = "جارٍ المعالجة (قد يستغرق وقتًا حسب عدد الصفحات)…"
+
+                val allBlocks = withContext(Dispatchers.Default) {
+                    val processor = PageProcessor(this@MainActivity)
+                    bitmaps.mapIndexed { index, bitmap ->
+                        com.example.offlineocrdocx.model.PageBlocks(index, processor.processPage(bitmap))
+                    }
+                }
+                if (inputImage != null) {
+                    inputImage?.recycle()
+                    inputImage = null
+                }
+
+                tvStatus.text = "جارٍ توليد ملف DOCX…"
+
+                val fileUri = withContext(Dispatchers.IO) { DocxExporter.export(this@MainActivity, allBlocks) }
+
+                if (fileUri != null) {
+                    tvStatus.text = "تم إنشاء الملف: $fileUri\nيمكنك المشاركة الآن."
+                    shareFile(fileUri)
+                } else {
+                    tvStatus.text = "فشل إنشاء الملف. راجع ملفات النماذج وتأكد من اختيار ملفات متوافقة."
+                }
+            } catch (e: OutOfMemoryError) {
+                Log.e("OfflineOcrDocx", "Out of memory during OCR processing", e)
+                tvStatus.text = "نفدت ذاكرة الجهاز أثناء المعالجة. اختر صورة أصغر أو أغلق التطبيقات الأخرى، وتأكد من استيراد النماذج المطلوبة فقط."
+            } catch (e: Exception) {
+                Log.e("OfflineOcrDocx", "OCR processing failed", e)
+                tvStatus.text = "فشلت المعالجة: ${e.localizedMessage ?: e.javaClass.simpleName}"
+                Toast.makeText(this@MainActivity, tvStatus.text, Toast.LENGTH_LONG).show()
+            } finally {
+                btnProcess.isEnabled = true
+                btnPickImage.isEnabled = true
+                btnPickPdf.isEnabled = true
             }
+        }
+    }
 
-            tvStatus.text = "جارٍ توليد ملف DOCX…"
+    private fun decodeSampledImage(uri: Uri): Bitmap? {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
 
-            val fileUri = withContext(Dispatchers.IO) { DocxExporter.export(this@MainActivity, allBlocks) }
+        var sampleSize = 1
+        while (max(bounds.outWidth / sampleSize, bounds.outHeight / sampleSize) > maxImageSide) {
+            sampleSize *= 2
+        }
+        val options = BitmapFactory.Options().apply {
+            inSampleSize = sampleSize
+            inPreferredConfig = Bitmap.Config.ARGB_8888
+        }
+        return contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, options) }
+    }
 
-            if (fileUri != null) {
-                tvStatus.text = "تم إنشاء الملف: $fileUri\nيمكنك المشاركة الآن."
-                shareFile(fileUri)
-            } else {
-                tvStatus.text = "فشل إنشاء الملف"
-            }
+    private fun requiredFilesMissing(): List<String> {
+        val required = listOf(
+            "models" to ModelRegistry.DOCLAYOUT,
+            "models" to ModelRegistry.DET,
+            "models" to ModelRegistry.REC_MULTILINGUAL,
+            "dicts" to DictRegistry.PPOCRV6
+        )
+        return required.mapNotNull { (directory, name) ->
+            val imported = File(filesDir, "$directory/$name").let { it.isFile && it.length() > 0 }
+            val bundled = assets.list(directory)?.contains(name) == true
+            name.takeUnless { imported || bundled }
         }
     }
 
