@@ -9,6 +9,8 @@ import com.example.offlineocrdocx.model.Line
 import com.example.offlineocrdocx.model.ModelRegistry
 import com.example.offlineocrdocx.model.DictRegistry
 import com.example.offlineocrdocx.ocr.*
+import kotlin.math.max
+import kotlin.math.min
 
 class PageProcessor(private val context: Context) {
     private val ort = OrtSessionManager(context)
@@ -70,6 +72,145 @@ class PageProcessor(private val context: Context) {
         return Bitmap.createBitmap(src, 0, 0, src.width, src.height, m, true)
     }
 
+    private fun recognizeFallback(bitmap: Bitmap): List<Block> {
+        val detectedLines = detector.detect(bitmap).mapNotNull { quad ->
+            val xs = floatArrayOf(quad.pts[0], quad.pts[2], quad.pts[4], quad.pts[6])
+            val ys = floatArrayOf(quad.pts[1], quad.pts[3], quad.pts[5], quad.pts[7])
+            val left = xs.minOrNull()!!.toInt().coerceIn(0, bitmap.width - 1)
+            val right = xs.maxOrNull()!!.toInt().coerceIn(left + 1, bitmap.width)
+            val top = ys.minOrNull()!!.toInt().coerceIn(0, bitmap.height - 1)
+            val bottom = ys.maxOrNull()!!.toInt().coerceIn(top + 1, bitmap.height)
+            val crop = Bitmap.createBitmap(bitmap, left, top, right - left, bottom - top)
+            val normalized = rotateIfNeeded(crop, orient.classifyLine(crop))
+            val text = recognizeLine(normalized).trim()
+            if (text.isBlank()) null else Line(text, floatArrayOf(left.toFloat(), top.toFloat(), right.toFloat(), bottom.toFloat()))
+        }
+        val lines = if (detectedLines.isNotEmpty()) detectedLines else recognizeByProjection(bitmap)
+        if (lines.isEmpty()) return emptyList()
+
+        val isArabic = lines.count { containsArabic(it.text) } * 2 >= lines.size
+        val ordered = lines.sortedWith(
+            compareBy<Line> { it.bbox[1] }
+                .thenBy { if (isArabic) -it.bbox[0] else it.bbox[0] }
+        )
+        return listOf(
+            Block.TextBlock(
+                lines = ordered,
+                isRtl = isArabic,
+                bbox = floatArrayOf(0f, 0f, bitmap.width.toFloat(), bitmap.height.toFloat())
+            )
+        )
+    }
+
+    private fun recognizeByProjection(bitmap: Bitmap): List<Line> {
+        val width = bitmap.width
+        val height = bitmap.height
+        val pixels = IntArray(width * height)
+        bitmap.getPixels(pixels, 0, width, 0, 0, width, height)
+
+        val rowInk = IntArray(height)
+        val rowThreshold = max(3, width / 400)
+        for (y in 0 until height) {
+            var count = 0
+            val rowStart = y * width
+            for (x in 0 until width) {
+                val color = pixels[rowStart + x]
+                val luminance = (((color shr 16) and 0xff) * 299 +
+                    ((color shr 8) and 0xff) * 587 +
+                    (color and 0xff) * 114) / 1000
+                if (luminance < 190) count++
+            }
+            rowInk[y] = count
+        }
+
+        val activeRows = BooleanArray(height) { y ->
+            val start = max(0, y - 1)
+            val end = min(height, y + 2)
+            (start until end).sumOf { rowInk[it] } >= rowThreshold * (end - start)
+        }
+        val bands = mutableListOf<IntRange>()
+        var y = 0
+        while (y < height) {
+            if (!activeRows[y]) {
+                y++
+                continue
+            }
+            val top = y
+            var lastInk = y
+            y++
+            while (y < height) {
+                if (activeRows[y]) lastInk = y
+                if (y - lastInk > 2) break
+                y++
+            }
+            val bottom = lastInk + 1
+            if (bottom - top >= max(3, height / 1000)) bands += top until bottom
+        }
+
+        val results = mutableListOf<Line>()
+        for (band in bands) {
+            val bandHeight = band.last - band.first + 1
+            val columnThreshold = max(1, bandHeight / 10)
+            val activeColumns = BooleanArray(width) { x ->
+                var count = 0
+                for (lineY in band) {
+                    val color = pixels[lineY * width + x]
+                    val luminance = (((color shr 16) and 0xff) * 299 +
+                        ((color shr 8) and 0xff) * 587 +
+                        (color and 0xff) * 114) / 1000
+                    if (luminance < 190) count++
+                }
+                count >= columnThreshold
+            }
+            val maxGap = max(3, bandHeight * 3 / 4)
+            val spans = mutableListOf<IntRange>()
+            var x = 0
+            while (x < width) {
+                if (!activeColumns[x]) {
+                    x++
+                    continue
+                }
+                val left = x
+                var lastInk = x
+                x++
+                while (x < width) {
+                    if (activeColumns[x]) lastInk = x
+                    if (x - lastInk > maxGap) break
+                    x++
+                }
+                spans += left..lastInk
+            }
+
+            val maxSpanWidth = max(96, bandHeight * 6)
+            for (span in spans) {
+                var left = span.first
+                while (left <= span.last) {
+                    val right = min(span.last + 1, left + maxSpanWidth)
+                    val padX = max(1, bandHeight / 12)
+                    val cropLeft = max(0, left - padX)
+                    val cropRight = min(width, right + padX)
+                    val padY = max(1, bandHeight / 10)
+                    val cropTop = max(0, band.first - padY)
+                    val cropBottom = min(height, band.last + 1 + padY)
+                    val crop = Bitmap.createBitmap(
+                        bitmap, cropLeft, cropTop,
+                        cropRight - cropLeft, cropBottom - cropTop
+                    )
+                    val normalized = rotateIfNeeded(crop, orient.classifyLine(crop))
+                    val text = recognizeLine(normalized).trim()
+                    if (text.isNotBlank()) {
+                        results += Line(
+                            text,
+                            floatArrayOf(cropLeft.toFloat(), cropTop.toFloat(), cropRight.toFloat(), cropBottom.toFloat())
+                        )
+                    }
+                    left = right
+                }
+            }
+        }
+        return results
+    }
+
     fun processPage(input: Bitmap): List<Block> {
         // 0) Document orientation
         val rot = orient.classifyDoc(input)
@@ -78,30 +219,7 @@ class PageProcessor(private val context: Context) {
         // 1) Layout blocks
         val blocks = analyzer.analyze(bitmap).toMutableList()
         if (blocks.isEmpty()) {
-            // Fallback to full-page text
-            val quads = detector.detect(bitmap)
-            val items = quads.mapNotNull { q ->
-                val xs = floatArrayOf(q.pts[0], q.pts[2], q.pts[4], q.pts[6])
-                val ys = floatArrayOf(q.pts[1], q.pts[3], q.pts[5], q.pts[7])
-                val minx = xs.minOrNull()!!.toInt().coerceAtLeast(0)
-                val maxx = xs.maxOrNull()!!.toInt().coerceAtMost(bitmap.width - 1)
-                val miny = ys.minOrNull()!!.toInt().coerceAtLeast(0)
-                val maxy = ys.maxOrNull()!!.toInt().coerceAtMost(bitmap.height - 1)
-                val w = (maxx - minx + 1).coerceAtLeast(1)
-                val h = (maxy - miny + 1).coerceAtLeast(1)
-                try {
-                    val crop = Bitmap.createBitmap(bitmap, minx, miny, w, h)
-                    val lineRot = orient.classifyLine(crop)
-                    val cropN = rotateIfNeeded(crop, lineRot)
-                    val style = StyleEstimator.estimate(cropN)
-                    val txt = recognizeLine(cropN)
-                    Triple(txt, floatArrayOf(minx.toFloat(), miny.toFloat(), maxx.toFloat(), maxy.toFloat()), style)
-                } catch (_: Exception) { null }
-            }.filter { it.first.isNotBlank() }
-            val isArabicMajority = items.count { containsArabic(it.first) } >= (items.size + 1) / 2
-            val sorted = if (isArabicMajority) items.sortedWith(compareBy({ it.second[1] }, { -it.second[0] })) else items.sortedWith(compareBy({ it.second[1] }, { it.second[0] }))
-            val lines = sorted.map { (t, box, st) -> Line(text = t, bbox = box, bold = st.bold, italic = st.italic) }
-            return listOf(Block.TextBlock(lines = lines, isRtl = isArabicMajority, bbox = floatArrayOf(0f,0f,bitmap.width.toFloat(), bitmap.height.toFloat())))
+            return recognizeFallback(bitmap)
         }
 
         // 2) Process each block by type
@@ -123,14 +241,12 @@ class PageProcessor(private val context: Context) {
                         val ry1 = ys.maxOrNull()!!.toInt().coerceAtMost(region.height - 1)
                         val rw = (rx1 - rx0 + 1).coerceAtLeast(1)
                         val rh = (ry1 - ry0 + 1).coerceAtLeast(1)
-                        try {
-                            val crop = Bitmap.createBitmap(region, rx0, ry0, rw, rh)
-                            val lineRot = orient.classifyLine(crop)
-                            val cropN = rotateIfNeeded(crop, lineRot)
-                            val style = StyleEstimator.estimate(cropN)
-                            val txt = recognizeLine(cropN)
-                            Triple(txt, floatArrayOf(x0+rx0.toFloat(), y0+ry0.toFloat(), x0+rx1.toFloat(), y0+ry1.toFloat()), style)
-                        } catch (_: Exception) { null }
+                        val crop = Bitmap.createBitmap(region, rx0, ry0, rw, rh)
+                        val lineRot = orient.classifyLine(crop)
+                        val cropN = rotateIfNeeded(crop, lineRot)
+                        val style = StyleEstimator.estimate(cropN)
+                        val txt = recognizeLine(cropN)
+                        Triple(txt, floatArrayOf(x0+rx0.toFloat(), y0+ry0.toFloat(), x0+rx1.toFloat(), y0+ry1.toFloat()), style)
                     }.filter { it.first.isNotBlank() }
                     val isArabic = items.count { containsArabic(it.first) } >= (items.size + 1) / 2
                     val sorted = if (isArabic) items.sortedWith(compareBy({ it.second[1] }, { -it.second[0] })) else items.sortedWith(compareBy({ it.second[1] }, { it.second[0] }))
@@ -158,6 +274,10 @@ class PageProcessor(private val context: Context) {
 
         // 3) Sort blocks by reading order: top-to-bottom, and for RTL text invert x
         val sortedBlocks = result.sortedWith(compareBy({ it.bbox[1] }, { it.bbox[0] }))
+        val hasRecognizedText = sortedBlocks.any { block ->
+            block is Block.TextBlock && block.lines.any { it.text.isNotBlank() }
+        }
+        if (!hasRecognizedText) return recognizeFallback(bitmap)
         return sortedBlocks
     }
 }
