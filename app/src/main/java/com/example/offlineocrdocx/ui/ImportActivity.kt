@@ -15,6 +15,7 @@ import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.lifecycleScope
+import com.google.android.material.button.MaterialButton
 import com.example.offlineocrdocx.model.DictRegistry
 import com.example.offlineocrdocx.model.ModelRegistry
 import kotlinx.coroutines.Dispatchers
@@ -33,6 +34,7 @@ class ImportActivity : AppCompatActivity() {
 
     private lateinit var list: LinearLayout
     private lateinit var feedback: TextView
+    private lateinit var selectedGenerationLabel: TextView
     private var selectedSlot: ImportSlot? = null
     private var generation = "v6"
 
@@ -47,7 +49,7 @@ class ImportActivity : AppCompatActivity() {
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(18), dp(18), dp(18), dp(24))
-            setBackgroundColor(background)
+            background = roundedBackground(background, dp(0), Color.TRANSPARENT)
         }
         val scroll = ScrollView(this).apply { setBackgroundColor(background) }
         scroll.addView(root)
@@ -60,17 +62,23 @@ class ImportActivity : AppCompatActivity() {
             orientation = LinearLayout.HORIZONTAL
             setPadding(0, dp(8), 0, dp(4))
         }
-        val v5Button = Button(this).apply {
+        val v5Button = MaterialButton(this).apply {
             text = "PP-OCRv5 (~40 MB)"
+            cornerRadius = dp(14)
             setOnClickListener { selectGeneration("v5") }
         }
-        val v6Button = Button(this).apply {
+        val v6Button = MaterialButton(this).apply {
             text = "PP-OCRv6 (~65 MB)"
+            cornerRadius = dp(14)
             setOnClickListener { selectGeneration("v6") }
         }
         generationChooser.addView(v5Button, LinearLayout.LayoutParams(0, dp(52), 1f))
         generationChooser.addView(v6Button, LinearLayout.LayoutParams(0, dp(52), 1f))
         root.addView(generationChooser)
+        selectedGenerationLabel = text("", 14f, Color.rgb(101, 218, 198), bold = true).apply {
+            setPadding(0, dp(4), 0, 0)
+        }
+        root.addView(selectedGenerationLabel)
         root.addView(text("Import each file into its matching slot. Required files are marked; optional models can be skipped.", 14f, Color.LTGRAY).apply {
             setPadding(0, dp(8), 0, dp(12))
         })
@@ -106,6 +114,7 @@ class ImportActivity : AppCompatActivity() {
         v6Button.isSelected = generation == "v6"
         v5Button.alpha = if (generation == "v5") 1f else 0.72f
         v6Button.alpha = if (generation == "v6") 1f else 0.72f
+        selectedGenerationLabel.text = "Selected profile: PP-OCR${generation.uppercase(Locale.ROOT)}"
     }
 
     private fun activeSlots(): List<ImportSlot> {
@@ -140,10 +149,13 @@ class ImportActivity : AppCompatActivity() {
             val card = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
                 setPadding(dp(14), dp(12), dp(14), dp(12))
-                setBackgroundColor(Color.rgb(25, 38, 33))
+                background = roundedBackground(Color.rgb(25, 38, 33), dp(16), Color.rgb(45, 68, 59))
             }
             val title = text(slot.title, 17f, Color.WHITE, bold = true)
             card.addView(title)
+            card.addView(text("Required filename: ${slot.fileName}", 12f, Color.LTGRAY).apply {
+                setPadding(0, dp(4), 0, 0)
+            })
             val status = TextView(this).apply {
                 textSize = 13f
                 setTextColor(Color.LTGRAY)
@@ -155,16 +167,18 @@ class ImportActivity : AppCompatActivity() {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.END
             }
-            val importButton = Button(this).apply {
+            val importButton = MaterialButton(this).apply {
                 text = "Import"
+                cornerRadius = dp(14)
                 setOnClickListener {
                     selectedSlot = slot
-                    picker.launch(arrayOf(if (slot.directory == "models") "application/octet-stream" else "text/plain", "*/*"))
+                    picker.launch(if (slot.directory == "models") arrayOf("application/octet-stream", "*/*") else arrayOf("text/plain", "*/*"))
                 }
             }
             actions.addView(importButton)
-            val removeButton = Button(this).apply {
+            val removeButton = MaterialButton(this).apply {
                 text = "Remove"
+                cornerRadius = dp(14)
                 setOnClickListener {
                     File(File(filesDir, slot.directory), slot.fileName).delete()
                     getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().remove(slot.fileName).apply()
@@ -188,7 +202,7 @@ class ImportActivity : AppCompatActivity() {
         val file = File(File(filesDir, slot.directory), slot.fileName)
         val importedName = getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(slot.fileName, null)
         if (file.isFile && file.length() > 0) {
-            status.text = "✓ Imported · ${importedName ?: slot.fileName} · ${formatSize(file.length())}"
+            status.text = "✓ Imported as ${slot.fileName} · ${formatSize(file.length())}\nSelected file: ${importedName ?: slot.fileName}"
             status.setTextColor(Color.rgb(91, 220, 167))
             importButton.text = "Replace"
             removeButton.visibility = View.VISIBLE
@@ -256,6 +270,13 @@ class ImportActivity : AppCompatActivity() {
     }
 
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
+
+    private fun roundedBackground(color: Int, radius: Int, stroke: Int) =
+        android.graphics.drawable.GradientDrawable().apply {
+            setColor(color)
+            cornerRadius = radius.toFloat()
+            if (stroke != Color.TRANSPARENT) setStroke(dp(1), stroke)
+        }
 
     companion object {
         private const val PREFS = "imported_files"
