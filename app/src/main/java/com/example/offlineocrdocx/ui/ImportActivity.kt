@@ -31,20 +31,10 @@ class ImportActivity : AppCompatActivity() {
         val optional: Boolean = false
     )
 
-    private val slots = listOf(
-        ImportSlot("Document layout detector", ModelRegistry.DOCLAYOUT, "models"),
-        ImportSlot("Text detection (DBNet)", ModelRegistry.DET, "models"),
-        ImportSlot("Document orientation", ModelRegistry.DOC_ORI, "models", optional = true),
-        ImportSlot("Text-line orientation", ModelRegistry.TEXTLINE_ORI, "models", optional = true),
-        ImportSlot("Text recognizer (multilingual)", ModelRegistry.REC_MULTILINGUAL, "models"),
-        ImportSlot("Table structure (SLANet)", ModelRegistry.TABLE_STRUCT, "models", optional = true),
-        ImportSlot("OCR character dictionary", DictRegistry.PPOCRV6, "dicts"),
-        ImportSlot("SLANet table dictionary", DictRegistry.SLANET_PLUS, "dicts", optional = true)
-    )
-
     private lateinit var list: LinearLayout
     private lateinit var feedback: TextView
     private var selectedSlot: ImportSlot? = null
+    private var generation = "v6"
 
     private val picker = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         val slot = selectedSlot
@@ -64,9 +54,23 @@ class ImportActivity : AppCompatActivity() {
         setContentView(scroll)
 
         root.addView(text("Model Generation", 24f, Color.WHITE, bold = true))
-        root.addView(text("Active pipeline: PP-OCRv6", 16f, Color.rgb(101, 218, 198), bold = true).apply {
-            setPadding(0, dp(6), 0, 0)
-        })
+        generation = getSharedPreferences(PROFILE_PREFS, Context.MODE_PRIVATE)
+            .getString("generation", "v6") ?: "v6"
+        val generationChooser = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(0, dp(8), 0, dp(4))
+        }
+        val v5Button = Button(this).apply {
+            text = "PP-OCRv5 (~40 MB)"
+            setOnClickListener { selectGeneration("v5") }
+        }
+        val v6Button = Button(this).apply {
+            text = "PP-OCRv6 (~65 MB)"
+            setOnClickListener { selectGeneration("v6") }
+        }
+        generationChooser.addView(v5Button, LinearLayout.LayoutParams(0, dp(52), 1f))
+        generationChooser.addView(v6Button, LinearLayout.LayoutParams(0, dp(52), 1f))
+        root.addView(generationChooser)
         root.addView(text("Import each file into its matching slot. Required files are marked; optional models can be skipped.", 14f, Color.LTGRAY).apply {
             setPadding(0, dp(8), 0, dp(12))
         })
@@ -77,12 +81,62 @@ class ImportActivity : AppCompatActivity() {
         root.addView(feedback)
         list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         root.addView(list)
+        this.v5Button = v5Button
+        this.v6Button = v6Button
+        updateGenerationButtons()
         renderSlots()
+    }
+
+    private lateinit var v5Button: Button
+    private lateinit var v6Button: Button
+
+    private fun selectGeneration(value: String) {
+        generation = value
+        getSharedPreferences(PROFILE_PREFS, Context.MODE_PRIVATE).edit()
+            .putString("generation", value)
+            .apply()
+        feedback.text = "PP-OCR${value.uppercase(Locale.ROOT)} selected."
+        feedback.visibility = View.VISIBLE
+        updateGenerationButtons()
+        renderSlots()
+    }
+
+    private fun updateGenerationButtons() {
+        v5Button.isSelected = generation == "v5"
+        v6Button.isSelected = generation == "v6"
+        v5Button.alpha = if (generation == "v5") 1f else 0.72f
+        v6Button.alpha = if (generation == "v6") 1f else 0.72f
+    }
+
+    private fun activeSlots(): List<ImportSlot> {
+        val shared = listOf(
+            ImportSlot("Document layout detector", ModelRegistry.DOCLAYOUT, "models"),
+            ImportSlot("Document orientation", ModelRegistry.DOC_ORI, "models", optional = true),
+            ImportSlot("Text-line orientation", ModelRegistry.TEXTLINE_ORI, "models", optional = true),
+            ImportSlot("Table structure (SLANet)", ModelRegistry.TABLE_STRUCT, "models", optional = true),
+            ImportSlot("SLANet table dictionary", DictRegistry.SLANET_PLUS, "dicts", optional = true)
+        )
+        val selected = if (generation == "v5") {
+            listOf(
+                ImportSlot("Text detection (DBNet)", ModelRegistry.DET_V5, "models"),
+                ImportSlot("Arabic text recognizer", ModelRegistry.REC_ARABIC, "models"),
+                ImportSlot("English text recognizer", ModelRegistry.REC_ENGLISH, "models"),
+                ImportSlot("Arabic OCR character dictionary", DictRegistry.ARABIC_V5, "dicts"),
+                ImportSlot("English OCR character dictionary", DictRegistry.EN_V5, "dicts")
+            )
+        } else {
+            listOf(
+                ImportSlot("Text detection (DBNet)", ModelRegistry.DET, "models"),
+                ImportSlot("Text recognizer (multilingual)", ModelRegistry.REC_MULTILINGUAL, "models"),
+                ImportSlot("OCR character dictionary", DictRegistry.PPOCRV6, "dicts")
+            )
+        }
+        return shared.take(1) + selected + shared.drop(1)
     }
 
     private fun renderSlots() {
         list.removeAllViews()
-        slots.forEach { slot ->
+        activeSlots().forEach { slot ->
             val card = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
                 setPadding(dp(14), dp(12), dp(14), dp(12))
@@ -205,5 +259,6 @@ class ImportActivity : AppCompatActivity() {
 
     companion object {
         private const val PREFS = "imported_files"
+        private const val PROFILE_PREFS = "model_profile"
     }
 }

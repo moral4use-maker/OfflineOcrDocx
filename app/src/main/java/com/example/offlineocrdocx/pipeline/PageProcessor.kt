@@ -12,10 +12,14 @@ import com.example.offlineocrdocx.ocr.*
 
 class PageProcessor(private val context: Context) {
     private val ort = OrtSessionManager(context)
+    private val isOcrV5 = context.getSharedPreferences("model_profile", Context.MODE_PRIVATE)
+        .getString("generation", "v6") == "v5"
 
     private val layoutSession = ort.getSession(ModelRegistry.DOCLAYOUT, threads = 2)
-    private val detSession = ort.getSession(ModelRegistry.DET, threads = 2)
-    private val recSession = ort.getSession(ModelRegistry.REC_MULTILINGUAL, threads = 2)
+    private val detSession = ort.getSession(if (isOcrV5) ModelRegistry.DET_V5 else ModelRegistry.DET, threads = 2)
+    private val recSession = if (isOcrV5) null else ort.getSession(ModelRegistry.REC_MULTILINGUAL, threads = 2)
+    private val recArabicSession = if (isOcrV5) ort.getSession(ModelRegistry.REC_ARABIC, threads = 2) else null
+    private val recEnglishSession = if (isOcrV5) ort.getSession(ModelRegistry.REC_ENGLISH, threads = 2) else null
     private val docOriSession = optionalSession(ModelRegistry.DOC_ORI, threads = 1)
     private val lineOriSession = optionalSession(ModelRegistry.TEXTLINE_ORI, threads = 1)
     private val tableSession = optionalSession(ModelRegistry.TABLE_STRUCT, threads = 1)
@@ -24,12 +28,12 @@ class PageProcessor(private val context: Context) {
     private val detector = TextDetector(detSession)
     private val orient = OrientationClassifier(docOriSession, lineOriSession)
 
-    private val dict = DictLoader.load(context, DictRegistry.PPOCRV6).ifEmpty {
-        val ar = DictLoader.load(context, DictRegistry.ARABIC_V5)
-        val en = DictLoader.load(context, DictRegistry.EN_V5)
-        (ar + en)
-    }
-    private val recognizer = TextRecognizer(recSession, dict, blankAtZero = true)
+    private val dictV6 = DictLoader.load(context, DictRegistry.PPOCRV6)
+    private val dictArabic = DictLoader.load(context, DictRegistry.ARABIC_V5)
+    private val dictEnglish = DictLoader.load(context, DictRegistry.EN_V5)
+    private val recognizer = TextRecognizer(recSession, dictV6, blankAtZero = true)
+    private val arabicRecognizer = TextRecognizer(recArabicSession, dictArabic, blankAtZero = true)
+    private val englishRecognizer = TextRecognizer(recEnglishSession, dictEnglish, blankAtZero = true)
 
     private val slanetDict = DictLoader.load(context, DictRegistry.SLANET_PLUS).ifEmpty { DictLoader.load(context, DictRegistry.SLANET) }
     private val tableExtractor = TableStructureExtractor(tableSession, slanetDict)
@@ -44,6 +48,20 @@ class PageProcessor(private val context: Context) {
             if ((code in 0x0600..0x06FF) || (code in 0x0750..0x077F) || (code in 0x08A0..0x08FF) || (code in 0xFB50..0xFDFF) || (code in 0xFE70..0xFEFF)) return true
         }
         return false
+    }
+
+    private fun recognizeLine(crop: Bitmap): String {
+        if (!isOcrV5) return recognizer.recognize(listOf(crop), isRtl = true).firstOrNull().orEmpty()
+        val arabic = arabicRecognizer.recognize(listOf(crop), isRtl = true).firstOrNull().orEmpty()
+        val english = englishRecognizer.recognize(listOf(crop), isRtl = false).firstOrNull().orEmpty()
+        val arabicCount = arabic.count { containsArabic(it.toString()) }
+        val englishCount = english.count { it.isLetter() && !containsArabic(it.toString()) }
+        return when {
+            arabicCount > englishCount -> arabic
+            englishCount > arabicCount -> english
+            arabic.length >= english.length -> arabic
+            else -> english
+        }
     }
 
     private fun rotateIfNeeded(src: Bitmap, angle: Int): Bitmap {
@@ -76,7 +94,7 @@ class PageProcessor(private val context: Context) {
                     val lineRot = orient.classifyLine(crop)
                     val cropN = rotateIfNeeded(crop, lineRot)
                     val style = StyleEstimator.estimate(cropN)
-                    val txt = recognizer.recognize(listOf(cropN), isRtl = true).firstOrNull() ?: ""
+                    val txt = recognizeLine(cropN)
                     Triple(txt, floatArrayOf(minx.toFloat(), miny.toFloat(), maxx.toFloat(), maxy.toFloat()), style)
                 } catch (_: Exception) { null }
             }.filter { it.first.isNotBlank() }
@@ -110,7 +128,7 @@ class PageProcessor(private val context: Context) {
                             val lineRot = orient.classifyLine(crop)
                             val cropN = rotateIfNeeded(crop, lineRot)
                             val style = StyleEstimator.estimate(cropN)
-                            val txt = recognizer.recognize(listOf(cropN), isRtl = true).firstOrNull() ?: ""
+                            val txt = recognizeLine(cropN)
                             Triple(txt, floatArrayOf(x0+rx0.toFloat(), y0+ry0.toFloat(), x0+rx1.toFloat(), y0+ry1.toFloat()), style)
                         } catch (_: Exception) { null }
                     }.filter { it.first.isNotBlank() }

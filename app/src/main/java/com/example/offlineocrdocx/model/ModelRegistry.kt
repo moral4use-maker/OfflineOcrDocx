@@ -5,6 +5,7 @@ object ModelRegistry {
     const val DOCLAYOUT = "PP-DocLayout-M_int8.onnx" // pick one of: S, M, M_int8, M_fp16
 
     const val DET = "PP-OCRv6_medium_det_int8.onnx" // or: small_det, medium_det_fp16, v5_mobile_det
+    const val DET_V5 = "PP-OCRv5_mobile_det.onnx"
 
     // Orientation (optional)
     const val DOC_ORI = "PP-LCNet_x1_0_doc_ori.onnx"

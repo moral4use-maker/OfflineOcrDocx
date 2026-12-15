@@ -161,12 +161,25 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun requiredFilesMissing(): List<String> {
-        val required = listOf(
-            "models" to ModelRegistry.DOCLAYOUT,
-            "models" to ModelRegistry.DET,
-            "models" to ModelRegistry.REC_MULTILINGUAL,
-            "dicts" to DictRegistry.PPOCRV6
-        )
+        val isOcrV5 = getSharedPreferences("model_profile", MODE_PRIVATE)
+            .getString("generation", "v6") == "v5"
+        val required = if (isOcrV5) {
+            listOf(
+                "models" to ModelRegistry.DOCLAYOUT,
+                "models" to ModelRegistry.DET_V5,
+                "models" to ModelRegistry.REC_ARABIC,
+                "models" to ModelRegistry.REC_ENGLISH,
+                "dicts" to DictRegistry.ARABIC_V5,
+                "dicts" to DictRegistry.EN_V5
+            )
+        } else {
+            listOf(
+                "models" to ModelRegistry.DOCLAYOUT,
+                "models" to ModelRegistry.DET,
+                "models" to ModelRegistry.REC_MULTILINGUAL,
+                "dicts" to DictRegistry.PPOCRV6
+            )
+        }
         return required.mapNotNull { (directory, name) ->
             val imported = File(filesDir, "$directory/$name").let { it.isFile && it.length() > 0 }
             val bundled = assets.list(directory)?.contains(name) == true
