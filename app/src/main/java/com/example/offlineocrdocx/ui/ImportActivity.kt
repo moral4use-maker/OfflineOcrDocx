@@ -49,7 +49,7 @@ class ImportActivity : AppCompatActivity() {
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(18), dp(18), dp(18), dp(24))
-            background = roundedBackground(background, dp(0), Color.TRANSPARENT)
+            setBackgroundColor(background)
         }
         val scroll = ScrollView(this).apply { setBackgroundColor(background) }
         scroll.addView(root)
